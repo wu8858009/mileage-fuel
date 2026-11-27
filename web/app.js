@@ -1,7 +1,7 @@
 /* 公里及油資紀錄系統 — 網頁版與桌面版共用（桌面版網址帶 ?desktop=1，資料改存 %APPDATA%\MileageFuel） */
 (function () {
   'use strict';
-  const VERSION = '1.1.0';
+  const VERSION = '1.2.0';
   const M = window.Mileage;
   const LS_KEY = 'mileage.db';
   const DESKTOP = new URLSearchParams(location.search).has('desktop');
@@ -1310,6 +1310,74 @@
     }
   }
 
+  /* ---------- 自動更新：網頁版重新載入；電腦版由 exe 下載新版後呼叫 window.__mfUpdate ---------- */
+  const Upd = { pending: null, tick: 0, snooze: 0 };
+  let lastInput = 0;
+  ['keydown', 'pointerdown', 'input'].forEach((ev) => document.addEventListener(ev, () => { lastInput = now(); }, true));
+  const cmpVer = (a, b) => {
+    const x = String(a).split('.').map(Number), y = String(b).split('.').map(Number);
+    for (let i = 0; i < Math.max(x.length, y.length); i++) if ((x[i] || 0) !== (y[i] || 0)) return (x[i] || 0) - (y[i] || 0);
+    return 0;
+  };
+  /** 正在操作就先不要重開：有對話框、正在編輯欄位、20 秒內有按鍵或點擊 */
+  function busyNow() {
+    const a = document.activeElement;
+    return !!$('.modal') || (a && a.matches && a.matches('textarea, input, select')) || now() - lastInput < 20000;
+  }
+  function offerUpdate(v, notes, doIt) {
+    if (Upd.pending || now() < Upd.snooze) return;
+    Upd.pending = { v, doIt };
+    let left = 10;
+    const el = $('#upd');
+    el.hidden = false;
+    const draw = () => {
+      const wait = busyNow();
+      el.innerHTML = `<span class="ui">🔄</span><span class="ut"><b>新版本 v${esc(v)} 已準備好</b>${notes ? `<small>${esc(notes)}</small>` : ''}
+        <small>${wait ? '等你完成目前的操作後自動' : `${left} 秒後自動`}${DESKTOP ? '重新啟動' : '重新載入'}，資料會先儲存</small></span>
+        <button class="btn sm primary" data-u="now">立即更新</button><button class="btn sm" data-u="later">稍後</button>`;
+      return wait;
+    };
+    draw();
+    clearInterval(Upd.tick);
+    Upd.tick = setInterval(() => {
+      if (!draw()) left--;
+      if (left <= 0) { clearInterval(Upd.tick); runUpdate(); }
+    }, 1000);
+  }
+  async function runUpdate() {
+    const u = Upd.pending;
+    if (!u) return;
+    clearInterval(Upd.tick);
+    $('#upd').innerHTML = `<span class="ui">⏳</span><span class="ut"><b>更新到 v${esc(u.v)}…</b><small>正在儲存資料</small></span>`;
+    try {
+      await flush();
+      if (Cloud.on() && Cloud.pending()) await Promise.race([Cloud.sync(), new Promise((r) => setTimeout(r, 8000))]);
+    } catch (e) { /* 儲存失敗也繼續，資料仍在本機 */ }
+    try { await u.doIt(); } catch (e) {
+      Upd.pending = null; $('#upd').hidden = true;
+      toast('更新失敗：' + e.message, 'err');
+    }
+  }
+  document.addEventListener('click', (e) => {
+    const b = e.target.closest('[data-u]');
+    if (!b) return;
+    if (b.dataset.u === 'now') runUpdate();
+    if (b.dataset.u === 'later') { clearInterval(Upd.tick); Upd.pending = null; Upd.snooze = now() + 30 * 60000; $('#upd').hidden = true; }
+  });
+  async function checkWebUpdate() {
+    if (DESKTOP || Upd.pending || location.protocol === 'file:') return;
+    try {
+      const j = await (await fetch('version.json?t=' + now(), { cache: 'no-store' })).json();
+      if (j && j.version && cmpVer(j.version, VERSION) > 0) offerUpdate(j.version, j.notes, () => location.reload());
+    } catch (e) { /* 離線就下次再查 */ }
+  }
+  // 電腦版：exe 下載並驗證好新版後呼叫這裡；確認後由 exe 換檔並重新啟動
+  window.__mfUpdate = (v, notes) => offerUpdate(v, notes, async () => {
+    const a = await api();
+    const r = a ? await a.apply_update() : '找不到桌面介面';
+    if (r !== true) throw new Error(r);
+  });
+
   /* ---------- 示範資料（測試用） ---------- */
   function demo() {
     const s = fixers.staff({ name: '測試員工', plate: 'TST-0001', ord: db.staff.length });
@@ -1343,8 +1411,13 @@
     Cloud.show(Cloud.state);
     Cloud.start();
     if (!DESKTOP && 'serviceWorker' in navigator && location.protocol === 'https:') navigator.serviceWorker.register('sw.js').catch(() => {});
+    if (!DESKTOP) {
+      setTimeout(checkWebUpdate, 5000);
+      setInterval(checkWebUpdate, 15 * 60000);
+      document.addEventListener('visibilitychange', () => { if (!document.hidden) checkWebUpdate(); });
+    }
     window.__mf.ready = true;
   }
-  window.__mf = { get db() { return db; }, view, flush, demo, claim, claimSheet, buildClaimXlsx, buildAllXlsx, parseOld, importOld, importParsed, Cloud, connectCloud, exportClaim, exportAll, VERSION, ready: false };
+  window.__mf = { get db() { return db; }, view, flush, demo, claim, claimSheet, buildClaimXlsx, buildAllXlsx, parseOld, importOld, importParsed, Cloud, connectCloud, exportClaim, exportAll, checkWebUpdate, offerUpdate, VERSION, ready: false };
   init();
 })();

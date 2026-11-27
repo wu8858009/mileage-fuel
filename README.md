@@ -21,3 +21,12 @@ set MILEAGE_DATA=<空資料夾> & set MILEAGE_SELFTEST=<結果.json> & set MILEA
 dist\公里及油資紀錄系統.exe          # 自動操作並寫出結果（ok: true）
 node tools/gasmock.js 8831 state.json # 模擬雲端，網頁版連 http://127.0.0.1:8831
 ```
+
+## 自動更新（v1.2.0 起）
+```
+python release.py "這次改了什麼"     # 先把 web/app.js 的 VERSION、index.html 與 sw.js 的 ?v= 加一
+```
+打包 exe → 建立 GitHub Release 並上傳 `MileageFuel-版本.exe` → 寫入 `web/version.json`（下載網址、SHA-256）→ 推送 main 與 gh-pages。
+- 網頁版每 15 分鐘（或切回畫面時）檢查 `version.json`，有新版就提示並在閒置時重新載入。
+- exe 啟動後 8 秒與每 6 小時檢查，自動下載、驗證 SHA-256、替換並重新啟動（舊版備份在 `%APPDATA%\MileageFuel\update\previous.exe`，紀錄在 `update.log`）。
+- 測試：`MILEAGE_UPDATE_URL=http://127.0.0.1:<port>/version.json`、`MILEAGE_UPDATE_DELAY=3`。
