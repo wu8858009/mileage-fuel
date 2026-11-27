@@ -1,7 +1,7 @@
 /* 公里及油資紀錄系統 — 網頁版與桌面版共用（桌面版網址帶 ?desktop=1，資料改存 %APPDATA%\MileageFuel） */
 (function () {
   'use strict';
-  const VERSION = '1.0.0';
+  const VERSION = '1.1.0';
   const M = window.Mileage;
   const LS_KEY = 'mileage.db';
   const DESKTOP = new URLSearchParams(location.search).has('desktop');
@@ -181,10 +181,42 @@
   };
   const NAV = [['home', '總覽'], ['log', '紀錄'], ['claim', '請領表'], ['table', '公里對照表'], ['settings', '設定']];
   const icon = (k) => `<svg class="ic" viewBox="0 0 24 24" aria-hidden="true">${IC[k]}</svg>`;
+  const NAV_GROUP = { home: '工作區', table: '管理' };
   function renderNav(cur) {
-    const html = NAV.map(([k, l], i) => `<a href="#/${k}" class="${cur === k ? 'on' : ''}" title="${l}（Alt+${i + 1}）">${icon(k)}<span>${l}</span></a>`).join('');
-    $('#sidenav').innerHTML = html;
-    $('#botnav').innerHTML = html;
+    const a = (k, l, i) => `<a href="#/${k}" class="${cur === k ? 'on' : ''}" title="${l}（Alt+${i + 1}）">${icon(k)}<span>${l}</span><kbd>Alt ${i + 1}</kbd></a>`;
+    $('#sidenav').innerHTML = NAV.map(([k, l], i) => (NAV_GROUP[k] ? `<div class="sgrp">${NAV_GROUP[k]}</div>` : '') + a(k, l, i)).join('');
+    $('#botnav').innerHTML = NAV.map(([k, l], i) => a(k, l, i)).join('');
+  }
+  /** 側欄使用者卡片、頁首日期與結算倒數 */
+  function chrome() {
+    const s = staffById(view.sid), pk = M.periodOf(today(), cut()), p = M.period(pk, cut());
+    const left = Math.round((M.parse(p.to) - M.parse(today())) / 864e5);
+    const su = $('#sideuser');
+    if (su) {
+      if (s && !s.deleted) {
+        const t = claim(s.id, pk).t;
+        su.innerHTML = `<span class="av">${esc(s.name.slice(-2))}</span><span class="un"><b>${esc(s.name)}</b><small>${esc(s.plate || '未填車牌')}</small></span>
+          <span class="um"><small>本期補貼</small><b class="mono">$${money(t.total)}</b></span>`;
+        su.hidden = false;
+      } else su.hidden = true;
+    }
+    const h = $('#hdrinfo');
+    if (h) {
+      const d = new Date();
+      h.innerHTML = `<span class="hchip"><svg class="ic" viewBox="0 0 24 24"><rect x="3" y="5" width="18" height="16" rx="2"/><path d="M3 10h18M8 3v4M16 3v4"/></svg>${d.getFullYear()}/${M.pad(d.getMonth() + 1)}/${M.pad(d.getDate())}（${WD[d.getDay()]}）</span>
+        <span class="hchip ${left <= 3 ? 'hot' : ''}" title="本期 ${esc(M.periodLabel(pk, cut()))}，${db.conf.cut} 日結算">⏱ ${left <= 0 ? '今天結算' : `距結算 ${left} 天`}</span>`;
+    }
+    decorate();
+  }
+  /** 卡片標題開頭的表情符號 → 圓角圖示徽章 */
+  function decorate() {
+    $$('#app .ch h3').forEach((h) => {
+      if (h.querySelector('.hi') || !h.firstChild || h.firstChild.nodeType !== 3) return;
+      const m = h.firstChild.textContent.match(/^(\p{Extended_Pictographic}\uFE0F?)\s*/u);
+      if (!m) return;
+      h.firstChild.textContent = h.firstChild.textContent.slice(m[0].length);
+      h.insertAdjacentHTML('afterbegin', `<i class="hi">${m[1]}</i>`);
+    });
   }
   function staffPicker() {
     const list = staffList();
@@ -210,6 +242,7 @@
     renderNav(page);
     $('#app').dataset.page = page;
     ({ home: renderHome, log: renderLog, claim: renderClaim, table: renderTable, settings: renderSettings })[page]();
+    chrome();
     $('#app').scrollTop = 0;
   }
   window.addEventListener('hashchange', route);
@@ -226,6 +259,7 @@
     const page = $('#app').dataset.page || 'home';
     const st = $('#app').scrollTop;
     ({ home: renderHome, log: renderLog, claim: renderClaim, table: renderTable, settings: renderSettings })[page]();
+    chrome();
     $('#app').scrollTop = st;
   }
   let pendingRefresh = false;
@@ -297,15 +331,19 @@
     const recent = [...c.trips.map((r) => ({ ...r, k: 'trip' })), ...c.fuel.map((r) => ({ ...r, k: 'fuel' })), ...c.park.map((r) => ({ ...r, k: 'park' }))]
       .sort((a, b) => (b.date > a.date ? 1 : b.date < a.date ? -1 : b.at - a.at)).slice(0, 8);
     const coverage = t.kmPay ? Math.round((t.fuelAmt / t.kmPay) * 100) : 0;
+    const pt = claim(view.sid, M.shiftPeriod(view.pk, -1)).t;
     $('#app').innerHTML = `
       <div class="toolbar">${staffPicker()}${periodPicker()}<span class="sp"></span>
         <a class="btn d-only" href="#/claim">${icon('claim')}查看請領表</a></div>
       <section class="kpis">
-        <div class="kpi main"><small>本期補貼金額</small><b class="mono">$${money(t.total)}</b><span>里程 ${kmTxt(t.km)} km × $${db.conf.rate} ＋ 停車 $${money(t.parkAmt)}</span></div>
-        <div class="kpi"><small>公出里程</small><b class="mono">${kmTxt(t.km)}<i>km</i></b><span>${t.days} 天 · ${t.trips} 段</span></div>
-        <div class="kpi"><small>里程補貼</small><b class="mono">$${money(t.kmPay)}</b><span>每公里 $${db.conf.rate}</span></div>
-        <div class="kpi"><small>停車費</small><b class="mono">$${money(t.parkAmt)}</b><span>${c.park.length} 筆</span></div>
-        <div class="kpi ${t.kmPay && t.fuelAmt < t.kmPay ? 'warn' : ''}"><small>加油發票</small><b class="mono">$${money(t.fuelAmt)}</b><span>${c.fuel.length} 張 · ${kmTxt(t.liters)} 公升${t.kmPay ? ` · 涵蓋 ${coverage}%` : ''}</span></div>
+        <div class="kpi main"><div class="kh"><small>本期補貼金額</small>${delta(t.total, pt.total)}</div><b class="mono">$${money(t.total)}</b>
+          <span>里程 ${kmTxt(t.km)} km × $${db.conf.rate} ＋ 停車 $${money(t.parkAmt)}</span>
+          <div class="kbar"><i style="width:${t.total ? Math.round((t.kmPay / t.total) * 100) : 0}%"></i></div>
+          <span class="kleg"><em class="d1"></em>里程補貼 $${money(t.kmPay)}<em class="d2"></em>停車 $${money(t.parkAmt)}</span></div>
+        ${kpi('k1', '🛣', '公出里程', `${kmTxt(t.km)}<i>km</i>`, `${t.days} 天 · ${t.trips} 段`, delta(t.km, pt.km))}
+        ${kpi('k2', '💵', '里程補貼', `$${money(t.kmPay)}`, `每公里 $${db.conf.rate}`, delta(t.kmPay, pt.kmPay))}
+        ${kpi('k3', '🅿', '停車費', `$${money(t.parkAmt)}`, `${c.park.length} 筆`, delta(t.parkAmt, pt.parkAmt))}
+        ${kpi('k4' + (t.kmPay && t.fuelAmt < t.kmPay ? ' warn' : ''), '⛽', '加油發票', `$${money(t.fuelAmt)}`, `${c.fuel.length} 張 · ${kmTxt(t.liters)} L${t.kmPay ? ` · 涵蓋 ${coverage}%` : ''}`, '')}
       </section>
       <div class="grid2">
         <section class="card">
@@ -341,6 +379,16 @@
           : `<p class="empty">這一期還沒有紀錄。點上面的目的地就能快速新增。</p>`}
       </section>`;
     $('#qdate').addEventListener('change', (e) => { view.qdate = e.target.value || today(); });
+  }
+  function kpi(cls, ic, label, value, sub, d) {
+    return `<div class="kpi ${cls}"><div class="kh"><span class="kic">${ic}</span><small>${label}</small>${d}</div><b class="mono">${value}</b><span>${sub}</span></div>`;
+  }
+  /** 與上一期比較 */
+  function delta(a, b) {
+    if (!b && !a) return '';
+    if (!b) return '<em class="dl up">新</em>';
+    const r = Math.round(((a - b) / b) * 100);
+    return `<em class="dl ${r > 0 ? 'up' : r < 0 ? 'down' : ''}" title="與上一期比較">${r > 0 ? '▲' : r < 0 ? '▼' : '＝'} ${Math.abs(r)}%</em>`;
   }
   function quickTrip(pid) {
     const s = curStaff();
@@ -664,9 +712,16 @@
       return;
     }
     const c = claim(view.sid, view.pk);
+    const payM = +view.pk.slice(5) % 12 + 1;
     $('#app').innerHTML = `<div class="toolbar">${sel}${periodPicker()}<span class="sp"></span>
         <button class="btn" data-act="print">🖨 列印</button>
         <button class="btn primary" data-act="x-claim">⬇ 匯出 Excel</button></div>
+      <section class="cstrip">
+        <div><small>申請人</small><b>${esc(c.staff ? c.staff.name : '')}</b><span class="mono">${esc(c.staff ? c.staff.plate : '')}</span></div>
+        <div><small>里程數小計</small><b class="mono">${kmTxt(c.t.km)} km</b><span>${c.t.days} 天 · ${c.t.trips} 段</span></div>
+        <div><small>停車費</small><b class="mono">$${money(c.t.parkAmt)}</b><span>${c.park.length} 筆</span></div>
+        <div class="tot"><small>補貼金額合計</small><b class="mono">$${money(c.t.total)}</b><span>預計 ${payM} 月 15 日匯入薪轉帳戶</span></div>
+      </section>
       <div class="sheetwrap">${claimHtml(c)}</div>
       <p class="muted small center">格式比照原本的「油資/停車費補貼請領表」。匯出的 Excel 含公式，可再修改；列印時只會印出表格。</p>`;
     fitSheet();
@@ -757,6 +812,7 @@
     const pl = places();
     const hq = pl.find((p) => p.id === 'hq');
     const others = pl.filter((p) => p.id !== 'hq');
+    const mxKm = Math.max(1, ...Object.values(db.km).map((x) => +x.v || 0));
     $('#app').innerHTML = `
       <section class="card rules"><div class="ch"><h3>📋 補助規定</h3><button class="btn ghost sm" id="editRules">修改</button></div>
         <div class="rtxt">${esc(db.conf.rules).replace(/\n/g, '<br>')}</div>
@@ -775,7 +831,8 @@
         <tbody>${others.map((a) => `<tr><th>${esc(a.short || a.name)}</th>${others.map((b) => {
           if (a.id === b.id) return '<td class="self">—</td>';
           const own = db.km[`${a.id}>${b.id}`], v = own && own.v != null ? own.v : null, rev = kmOf(b.id, a.id);
-          return `<td><input type="number" inputmode="decimal" step="0.1" min="0" data-km="${esc(a.id)}>${esc(b.id)}" value="${v == null ? '' : v}" placeholder="${rev == null ? '' : rev}" title="${v == null && rev != null ? '未填，使用反方向的 ' + rev + ' km' : ''}" data-keep></td>`;
+          const hv = v == null ? rev : v;
+          return `<td style="--h:${hv == null ? 0 : Math.min(1, hv / mxKm).toFixed(2)}"><input type="number" inputmode="decimal" step="0.1" min="0" data-km="${esc(a.id)}>${esc(b.id)}" value="${v == null ? '' : v}" placeholder="${rev == null ? '' : rev}" title="${v == null && rev != null ? '未填，使用反方向的 ' + rev + ' km' : ''}" data-keep></td>`;
         }).join('')}</tr>`).join('')}</tbody></table></div>
         <p class="muted small">空白的格子會自動使用反方向的公里數（淡色數字）。兩邊都空白時，新增路線會要求手動輸入。</p></section>`;
     $$('#app [data-km]').forEach((i) => i.addEventListener('change', () => {
@@ -1138,7 +1195,7 @@
       const [t, cls] = this.on() ? (map[s] || ['連線中…', 'sync']) : ['未連線', 'off'];
       const tip = !this.on() ? '尚未連線 Google 雲端，資料只存在這台裝置' : s === 'ok' ? '資料存在 Google 試算表　最後同步 ' + new Date(db.cloud.lastOk).toLocaleTimeString('zh-TW', { hour12: false }) : this.err;
       $$('.cloudst').forEach((e) => {
-        e.className = 'cloudst ' + cls;
+        e.className = 'cloudst ' + cls + (e.classList.contains('m-only') ? ' m-only' : '');
         e.innerHTML = `<span class="dotc"></span><span class="ct"><small>Google 雲端</small>${t}</span>`;
         e.title = tip;
       });
@@ -1275,8 +1332,10 @@
 
   /* ---------- 啟動 ---------- */
   async function init() {
+    const t0 = now();
     if (DESKTOP) document.documentElement.classList.add('desktop');
     await load();
+    setTimeout(() => { const sp = $('#splash'); if (sp) { sp.classList.add('out'); setTimeout(() => sp.remove(), 600); } }, Math.max(0, 1300 - (now() - t0)));
     view.pk = M.periodOf(today(), cut());
     const want = localGet('mileage.sid');
     view.sid = (staffById(db.me) && !staffById(db.me).deleted && db.me) || (want && staffById(want) && want) || (staffList()[0] || {}).id || '';
