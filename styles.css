@@ -421,3 +421,11 @@ a { color: var(--brand); text-decoration: none; }
   .sheet { box-shadow: none; width: auto; min-height: 0; padding: 0; transform: none !important; }
   .sh thead th, .sh td.th { background: #f1f4f8 !important; -webkit-print-color-adjust: exact; print-color-adjust: exact; }
 }
+
+/* ---- 自動更新提示 ---- */
+.upd { position: fixed; right: 22px; bottom: calc(22px + var(--safe-b)); z-index: 90; display: flex; align-items: center; gap: 12px; background: var(--card); border: 1px solid #c9d7f7; border-left: 4px solid var(--brand); border-radius: 14px; padding: 12px 14px; box-shadow: var(--sh-lg); max-width: min(540px, calc(100% - 32px)); animation: rise .2s; }
+.upd .ui { font-size: 22px; }
+.upd .ut { display: flex; flex-direction: column; flex: 1; min-width: 0; line-height: 1.4; }
+.upd .ut small { color: var(--muted); font-size: 12.5px; }
+@media (max-width: 720px) { .upd { left: 12px; right: 12px; bottom: calc(86px + var(--safe-b)); flex-wrap: wrap; } .upd .ut { flex-basis: calc(100% - 40px); } }
+@media print { .upd { display: none !important; } }
