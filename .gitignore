@@ -1,0 +1,7 @@
+build/
+dist/
+__pycache__/
+*.pyc
+cloud/.clasp.json
+*.xlsx
+*.spec
